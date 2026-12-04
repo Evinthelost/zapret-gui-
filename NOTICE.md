@@ -3,11 +3,11 @@
 Этот репозиторий — GUI-обёртка и сборочные файлы. В готовую сборку
 `release/Zapret-Control-Windows.zip` входят сторонние компоненты:
 
-- **zapret** — утилита обхода DPI, автор bol-van.
+- **zapret 2.0 / zapret-win-bundle** — движок winws2 и Lua-скрипты, автор bol-van.
   https://github.com/bol-van/zapret
   Лицензия: GPLv3.
 
-- **zapret-discord-youtube** — набор конфигураций и списков, автор Flowseal.
+- **zapret-discord-youtube 2.0.0** — пресеты general*.bat, service.bat, списки и сборка winws2, автор Flowseal.
   https://github.com/Flowseal/zapret-discord-youtube
   Лицензия: см. репозиторий.
 
