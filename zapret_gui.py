@@ -29,7 +29,7 @@ from tkinter import messagebox, ttk
 # --------------------------------------------------------------------------
 # paths
 # --------------------------------------------------------------------------
-APP_VERSION = "2.0"
+APP_VERSION = "3.0"
 
 if getattr(sys, "frozen", False):
     APP_ROOT = Path(sys.executable).resolve().parent
@@ -38,7 +38,8 @@ else:
 BIN = APP_ROOT / "bin"
 LISTS = APP_ROOT / "lists"
 UTILS = APP_ROOT / "utils"
-WINWS = BIN / "winws.exe"
+WINWS = BIN / "winws2.exe"
+ENGINE_IMAGE = "winws2.exe"
 SETTINGS_FILE = UTILS / "gui-settings.json"
 DNS_BACKUP_FILE = UTILS / "gui-dns-backup.json"
 ENGINE_OUT = UTILS / "engine.out.log"
@@ -81,28 +82,48 @@ PROFILES = {
     "max": ("Максимум", "все списки + ipset"),
 }
 
-VARIANTS = [
-    "multidisorder",
-    "fakemultisplit",
-    "hostfakesplit",
-    "multisplit652",
-    "fake",
-    "disorder",
-    "split2",
+PRESET_ORDER = [
+    "general.bat",
+    "general (ALT).bat", "general (ALT2).bat", "general (ALT3).bat",
+    "general (ALT4).bat", "general (ALT5).bat", "general (ALT6).bat",
+    "general (ALT7).bat", "general (ALT8).bat", "general (ALT9).bat",
+    "general (ALT10).bat", "general (ALT11).bat", "general (ALT12).bat",
+    "general (ALT13).bat", "general (ALT14).bat",
+    "general (EXP).bat",
+    "general (FAKE TLS AUTO).bat", "general (FAKE TLS AUTO ALT).bat",
+    "general (FAKE TLS AUTO ALT2).bat", "general (FAKE TLS AUTO ALT3).bat",
+    "general (FAKE TLS AUTO ALT4).bat",
+    "general (SIMPLE FAKE).bat", "general (SIMPLE FAKE ALT).bat",
+    "general (SIMPLE FAKE ALT2).bat",
 ]
+PRESETS = [n for n in PRESET_ORDER if (APP_ROOT / n).exists()]
+if not PRESETS:
+    PRESETS = ["general.bat"]
+AUTO_PRESETS = [n for n in (
+    "general (EXP).bat", "general (ALT14).bat", "general (FAKE TLS AUTO).bat",
+    "general (ALT).bat", "general (ALT2).bat", "general (ALT6).bat",
+    "general.bat", "general (SIMPLE FAKE).bat",
+) if n in PRESETS]
+if not AUTO_PRESETS:
+    AUTO_PRESETS = PRESETS[:6]
+DEFAULT_PRESET = "general (EXP).bat" if "general (EXP).bat" in PRESETS else PRESETS[0]
 
-VARIANT_TITLES = {
-    "auto": "авто",
-    "hostfakesplit": "hostfakesplit",
-    "fakemultisplit": "fake+multisplit",
-    "multisplit652": "multisplit 652",
-    "fake": "fake TLS",
-    "multidisorder": "fake+disorder",
-    "disorder": "disorder",
-    "split2": "split2",
-}
-STRATEGY_VALUES = ["Авто"] + [VARIANT_TITLES[v] for v in VARIANTS]
-STRATEGY_TITLE_TO_KEY = {VARIANT_TITLES[v]: v for v in VARIANTS}
+
+def _preset_title(name):
+    base = name[:-4] if name.lower().endswith(".bat") else name
+    if base == "general":
+        return "Стандарт"
+    base = base.replace("general (", "").replace(")", "")
+    base = base.replace("FAKE TLS AUTO", "FTA")
+    base = base.replace("SIMPLE FAKE", "SIMPLE")
+    return base
+
+
+VARIANT_TITLES = {p: _preset_title(p) for p in PRESETS}
+VARIANT_TITLES["auto"] = "авто"
+VARIANTS = PRESETS
+STRATEGY_VALUES = ["Авто"] + [VARIANT_TITLES[p] for p in PRESETS]
+STRATEGY_TITLE_TO_KEY = {VARIANT_TITLES[p]: p for p in PRESETS}
 
 CHECK_TARGETS = [
     ("DNS YouTube", "dns", "www.youtube.com"),
@@ -911,12 +932,13 @@ def build_args(profile="universal", variant="hostfakesplit", game_udp=False):
 
 
 def winws_pids():
-    r = run_cmd(["tasklist", "/FI", "IMAGENAME eq winws.exe", "/FO", "CSV", "/NH"], timeout=10)
     pids = []
-    for line in (r.stdout or "").splitlines():
-        m = re.match(r'"winws\.exe","(\d+)"', line.strip(), re.I)
-        if m:
-            pids.append(int(m.group(1)))
+    for image in ("winws2.exe", "winws.exe"):
+        r = run_cmd(["tasklist", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"], timeout=10)
+        for line in (r.stdout or "").splitlines():
+            m = re.match(r'"' + re.escape(image) + r'","(\d+)"', line.strip(), re.I)
+            if m:
+                pids.append(int(m.group(1)))
     return pids
 
 
@@ -925,25 +947,45 @@ def engine_running() -> bool:
 
 
 def stop_engine():
-    run_cmd(["taskkill", "/F", "/IM", "winws.exe"], timeout=15)
-    time.sleep(0.5)
+    for image in ("winws2.exe", "winws.exe"):
+        run_cmd(["taskkill", "/F", "/IM", image], timeout=15)
+    time.sleep(0.6)
 
 
-def start_engine(profile, variant, game_udp, wait=1.5):
+def start_engine(profile, variant, game_udp, wait=2.0):
     stop_engine()
+    preset = variant if (variant in VARIANT_TITLES and variant != "auto") else DEFAULT_PRESET
+    preset_path = APP_ROOT / preset
+    if not preset_path.exists():
+        raise RuntimeError(f"Не найден пресет: {preset}")
+
     for p in (ENGINE_OUT, ENGINE_ERR):
         try:
             p.unlink(missing_ok=True)
         except Exception:
             pass
-    tokens = build_args(profile, variant, game_udp)
-    append_gui_log("START profile=%s variant=%s gameUdp=%s" % (profile, variant, game_udp))
+
+    # новый service.bat читает game_filter.enabled
+    gf = UTILS / "game_filter.enabled"
+    try:
+        if game_udp:
+            gf.write_text("mode=udp" + chr(10) + "udp=27000-27100" + chr(10), encoding="utf-8")
+        else:
+            gf.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    append_gui_log("START preset=%s profile=%s gameUdp=%s" % (preset, profile, game_udp))
+    env = os.environ.copy()
+    env["NO_UPDATE_CHECK"] = "1"
+
     out = ENGINE_OUT.open("wb")
     err = ENGINE_ERR.open("wb")
     try:
         proc = subprocess.Popen(
-            [str(WINWS)] + tokens,
-            cwd=str(BIN),
+            ["cmd.exe", "/c", str(preset_path)],
+            cwd=str(APP_ROOT),
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=err,
@@ -952,13 +994,15 @@ def start_engine(profile, variant, game_udp, wait=1.5):
     finally:
         out.close()
         err.close()
+
     time.sleep(wait)
-    if proc.poll() is not None:
-        txt = (read_text(ENGINE_ERR) + "\n" + read_text(ENGINE_OUT)).strip()
-        txt = re.sub(r"\s+", " ", txt)[:600]
-        raise RuntimeError(f"winws завершился с кодом {proc.returncode}. {txt}")
-    append_gui_log(f"ENGINE pid={proc.pid}")
-    return proc.pid
+    pids = winws_pids()
+    if not pids:
+        txt = (read_text(ENGINE_ERR) + chr(10) + read_text(ENGINE_OUT)).strip()
+        txt = re.sub(r"\s+", " ", txt)[:700]
+        raise RuntimeError(f"{preset} не запустил winws2. {txt}")
+    append_gui_log(f"ENGINE preset={preset} pid={pids[0]}")
+    return pids[0]
 
 
 # --------------------------------------------------------------------------
@@ -1044,7 +1088,7 @@ def _run_tune_checks(profile, game_udp, variant, restart=True):
 
     row = _empty_tune_row(variant)
     if restart:
-        start_engine(profile, variant, game_udp, wait=1.0)
+        start_engine(profile, variant, game_udp, wait=2.0)
         time.sleep(0.3)
 
     ok, code, _detail, _ = test_url(yt_home, 4, retries=1)
@@ -1067,6 +1111,8 @@ def auto_tune(profile, game_udp, progress=None):
     best, best_score = None, -1
     max_score = 215
     saved = load_settings().get("variant")
+    if saved not in VARIANTS:
+        saved = None
 
     try:
         flush_dns()
@@ -1088,7 +1134,7 @@ def auto_tune(profile, game_udp, progress=None):
             return best, best_score, results
 
     # 2) перебираем остальные стратегии
-    for variant in VARIANTS:
+    for variant in AUTO_PRESETS:
         if variant == saved and results:
             continue
         if progress:
@@ -1121,7 +1167,7 @@ def auto_tune(profile, game_udp, progress=None):
             if progress:
                 progress(f"перепроверка {best}")
             try:
-                start_engine(profile, best, game_udp, wait=1.0)
+                start_engine(profile, best, game_udp, wait=2.0)
                 time.sleep(0.3)
                 if not row["youtube"]:
                     ok, code, _d, _ = test_url("https://www.youtube.com", 4, retries=1)
@@ -1148,7 +1194,7 @@ def auto_tune(profile, game_udp, progress=None):
             finally:
                 stop_engine()
 
-    return best or "multidisorder", best_score, results
+    return best or DEFAULT_PRESET, best_score, results
 
 
 # --------------------------------------------------------------------------
@@ -1208,12 +1254,12 @@ def diagnostics():
         add("Старая служба zapret", "ok", "не установлена")
 
     pids = winws_pids()
-    add("Движок winws", "ok" if pids else "warn",
+    add("Движок winws2", "ok" if pids else "warn",
         ("PID " + ", ".join(map(str, pids))) if pids else "не запущен")
 
     wd = sc_state("WinDivert")
     add("Драйвер WinDivert", "ok" if wd == "RUNNING" else "warn",
-        wd or "не запущен (запустится с winws)")
+        wd or "не запущен (запустится с winws2)")
 
     dns_ok = system_resolves("www.youtube.com")
     add("DNS youtube.com", "ok" if dns_ok else "bad",
@@ -1485,6 +1531,9 @@ class App:
         self.preview = preview
         self.offscreen = offscreen
         self.settings = load_settings()
+        if self.settings.get("variant") not in VARIANTS and self.settings.get("variant") != "auto":
+            self.settings["variant"] = DEFAULT_PRESET
+            save_settings(self.settings)
         self.busy = False
         self.queue = queue.Queue()
         self.cards = {}
@@ -2659,7 +2708,7 @@ def main():
     AUTOSTART = bool(args.autostart)
 
     if args.selftest:
-        lines = [f"version = {APP_VERSION}", "core ok", f"root = {APP_ROOT}", f"build args: {len(build_args('universal', 'hostfakesplit', False))}"]
+        lines = [f"version = {APP_VERSION}", "core ok", f"root = {APP_ROOT}", f"presets: {len(PRESETS)}", f"default: {DEFAULT_PRESET}"]
         for row in diagnostics():
             lines.append(f"{row['status']:4} {row['name']}: {row['detail']}")
         text = "\n".join(lines)
